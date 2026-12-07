@@ -1,7 +1,7 @@
 /**
  * Backgrounds: hand-built animated canvas scenes + live nature videos + user uploads.
  */
-import { seeded, rand } from './util.js?v=20261206a';
+import { seeded, rand } from './util.js?v=20261206b';
 
 const TAU = Math.PI * 2;
 
@@ -1214,6 +1214,24 @@ export const CANVAS_SCENES = [
    drawn over them (`fx`) so they don't sit dead. */
 const MIX = 'https://assets.mixkit.co/videos';
 const LIVE = [
+  // moving-camera car shots: these loop the whole clip, with the crossfade covering the restart
+  ['Cars', [
+    [35576, 'Neon garage'],
+    [35577, 'Light tunnel'],
+    [35230, 'Rain-slick coupé'],
+    [35223, 'Storm drive'],
+    [35540, 'Sunset highway', 0, 0, { tone: 'light' }],
+    [35244, 'Dusk cruiser', 0, 0, { tone: 'light' }],
+    [35205, 'Mountain sunset', 0, 0, { tone: 'light' }],
+    [52427, 'Canyon road', 0, 0, { tone: 'light' }],
+    [46422, 'Desert drift', 0, 0, { tone: 'light' }],
+    [63, 'Taillight glow'],
+    [74, 'Red roadster'],
+    [3527, 'BMW in the car park', 0, 0, { tone: 'light' }],
+    [3529, 'Inside a BMW'],
+    [4067, 'City light trails'],
+    [9634, 'Night drive'],
+  ]],
   ['Waterfalls and rivers', [
     [49337, 'Jungle waterfall', 0, 9.24],
     [48006, 'Hidden lagoon', 3.36, 10.28],
@@ -1290,8 +1308,17 @@ const PHOTO_SCENES = PHOTO_GROUPS.flatMap(([group, , list]) => list.map(([file, 
 /** a line of credit to show under a group of themes, if its pictures need one */
 export const GROUP_CREDITS = Object.fromEntries(PHOTO_GROUPS.map(([g, credit]) => [g, credit]));
 
+/* Long YouTube videos played muted, without controls, as the background (YouTube's own embed
+   player, so the video stays on YouTube and its maker keeps the views). `span` = start somewhere
+   random in the first that-many seconds, so it isn't the same opening shot every time. */
+export const ytPoster = (id) => `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
+export const ytThumb = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+const YT_SCENES = [
+  ['DFKsyAbfyjE', 'BMW M5 Competition', 'Cars', { span: 3300 }],
+].map(([yt, name, group, extra = {}]) => ({ id: `y-${yt}`, name, group, kind: 'youtube', yt, poster: ytPoster(yt), thumb: ytThumb(yt), ...extra }));
+
 export const VIDEO_GROUPS = [...PHOTO_GROUPS.map(([g]) => g), ...LIVE.map(([g]) => g)];
-export const VIDEO_SCENES = [...PHOTO_SCENES, ...LIVE.flatMap(([group, list]) => list.map(([vid, name, from, to, extra = {}]) => ({
+export const VIDEO_SCENES = [...PHOTO_SCENES, ...YT_SCENES, ...LIVE.flatMap(([group, list]) => list.map(([vid, name, from = 0, to = 0, extra = {}]) => ({
   id: `v${vid}`, name, group, kind: extra.still ? 'photo' : 'video',
   video: `${MIX}/${vid}/${vid}-720.mp4`, loop: [from, to],
   poster: `${MIX}/${vid}/${vid}-thumb-720-0.jpg`,
@@ -1525,6 +1552,103 @@ class LoopVideo {
   }
 }
 
+/* A YouTube video as the background: muted, no controls, looping, and not clickable.
+   It talks to the player over postMessage (no YouTube script is loaded into the page) only to
+   hear when it's really playing, so the cover picture stays up until then, and to pause it while
+   the tab is hidden. */
+const YT_ORIGIN = 'https://www.youtube-nocookie.com';
+class YtBackground {
+  constructor(host) {
+    this.host = host;
+    this.frame = null;
+    addEventListener('message', (e) => this._onMessage(e));
+  }
+
+  /** onPlaying: it's really going; onPause: it hit a snag and is being restarted; onFail: it can't play here */
+  load(id, { start = 0, onPlaying, onPause, onFail }) {
+    this.stop();
+    Object.assign(this, { id, tries: 0, t: start, onPlaying, onPause, onFail });
+    this._open(start);
+  }
+
+  _open(start) {
+    const id = this.id;
+    const q = new URLSearchParams({
+      autoplay: 1, mute: 1, controls: 0, loop: 1, playlist: id, playsinline: 1, rel: 0, modestbranding: 1,
+      iv_load_policy: 3, disablekb: 1, fs: 0, enablejsapi: 1, origin: location.origin, start: Math.max(0, Math.floor(start)),
+    });
+    const f = document.createElement('iframe');
+    f.src = `${YT_ORIGIN}/embed/${encodeURIComponent(id)}?${q}`;
+    f.allow = 'autoplay; encrypted-media';
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    f.title = 'Background video';
+    f.tabIndex = -1;
+    f.setAttribute('aria-hidden', 'true');
+    Object.assign(this, { frame: f, ready: false, started: false });
+    // YouTube only starts reporting once we say we're listening; repeat until it answers
+    f.addEventListener('load', () => {
+      clearInterval(this.poll);
+      let n = 0;
+      this.poll = setInterval(() => { if (this.ready || this.frame !== f || ++n > 40) clearInterval(this.poll); else this._send({ event: 'listening' }); }, 250);
+    });
+    // it never got going (blocked, or a very slow line): leave the cover picture up. A hidden tab
+    // holds the video paused on purpose, so that waits until the tab is looked at again.
+    const giveUp = () => {
+      if (this.frame !== f || this.started) return;
+      if (document.hidden) { this.failTimer = setTimeout(giveUp, 30000); return; }
+      this.stop(); this.onFail?.();
+    };
+    clearTimeout(this.failTimer);
+    this.failTimer = setTimeout(giveUp, 30000);
+    this.host.append(f);
+  }
+
+  _send(msg) { this.frame?.contentWindow?.postMessage(JSON.stringify({ ...msg, id: 1, channel: 'widget' }), YT_ORIGIN); }
+  cmd(func, ...args) { this._send({ event: 'command', func, args }); }
+
+  _onMessage(e) {
+    if (!this.frame || e.source !== this.frame.contentWindow || e.origin !== YT_ORIGIN || typeof e.data !== 'string') return;
+    let d; try { d = JSON.parse(e.data); } catch { return; }
+    if (d.event === 'onReady' || (d.event === 'initialDelivery' && !this.ready)) {
+      this.ready = true;
+      clearInterval(this.poll);
+      this.cmd('addEventListener', 'onStateChange');
+      this.cmd('addEventListener', 'onError');
+      this.cmd('mute');
+      if (document.hidden) this.cmd('pauseVideo');
+    }
+    if (typeof d.info?.currentTime === 'number') this.t = d.info.currentTime;
+    if (d.event === 'onError') {
+      clearTimeout(this.failTimer);
+      // 2, 100, 101, 150 and up: a bad id, or a video that's gone, private or not allowed on other sites
+      if (d.info === 2 || d.info >= 100 || ++this.tries > 3) { this.stop(); this.onFail?.(); return; }
+      // anything else (5 is the player itself stumbling) usually clears up on a fresh start from the same spot
+      this.onPause?.();
+      const f = this.frame;
+      setTimeout(() => { if (this.frame === f) { f.remove(); this._open(this.t + 1); } }, 1500);
+      return;
+    }
+    const state = d.event === 'onStateChange' ? d.info : d.info?.playerState;
+    if (state === 1 && !this.started) {
+      this.started = true;
+      clearTimeout(this.failTimer);
+      // give the player's own title overlay a moment to fade before showing it
+      const f = this.frame;
+      setTimeout(() => { if (this.frame === f) this.onPlaying?.(); }, 1200);
+    }
+  }
+
+  pause() { if (this.frame) this.cmd('pauseVideo'); }
+  resume() { if (this.frame) this.cmd('playVideo'); }
+
+  stop() {
+    clearInterval(this.poll);
+    clearTimeout(this.failTimer);
+    this.frame?.remove();
+    this.frame = null;
+  }
+}
+
 export class SceneRenderer {
   constructor(canvas, imgEl, vidEl, fxCanvas) {
     this.canvas = canvas;
@@ -1532,6 +1656,10 @@ export class SceneRenderer {
     this.img = imgEl;
     this.vid = vidEl;
     this.video = new LoopVideo(vidEl);
+    this.ytEl = document.createElement('div');
+    this.ytEl.id = 'scene-yt';
+    vidEl.after(this.ytEl);
+    this.yt = new YtBackground(this.ytEl);
     this.fx = fxCanvas;
     this.fxCtx = fxCanvas.getContext('2d');
     this.fxImpl = null;
@@ -1544,9 +1672,14 @@ export class SceneRenderer {
     this._frame = this._frame.bind(this);
     addEventListener('resize', () => this._resize());
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.video.pause();
-      else { this.video.resume(); this._kick(); }
+      if (document.hidden) { this.video.pause(); this.yt.pause(); }
+      else { this.video.resume(); this.yt.resume(); this._kick(); }
     });
+  }
+
+  _stopYt() {
+    this.yt.stop();
+    this.ytEl.classList.remove('show');
   }
 
   set(def) {
@@ -1558,6 +1691,7 @@ export class SceneRenderer {
         loop: def.loop,
         onReady: () => {
           if (seq !== this.seq) return;
+          this._stopYt();
           this.impl = null;
           this.canvas.classList.remove('show');
           this.img.classList.remove('show');
@@ -1573,6 +1707,7 @@ export class SceneRenderer {
     }
     this.video.stop();
     this.vid.classList.remove('show');
+    this._stopYt();
     this.fxImpl = fxFor(def); // shooting stars, snow or dust can move over a still photo too
     this.fx.classList.toggle('show', !!this.fxImpl);
     if (def.kind === 'canvas') {
@@ -1580,16 +1715,37 @@ export class SceneRenderer {
       this.img.classList.remove('show');
       this.canvas.classList.add('show');
       this._resize();
-    } else {
-      this.impl = null;
-      this.canvas.classList.remove('show');
-      const url = def.url;
+      return;
+    }
+    this.impl = null;
+    this.canvas.classList.remove('show');
+    const yt = def.kind === 'youtube';
+    // a YouTube background shows its cover picture until the player is really going
+    // (not every video has the full-size one; YouTube answers with a tiny grey stand-in)
+    const urls = yt ? [def.poster, def.poster.replace('maxresdefault', 'hqdefault')] : [def.url];
+    const tryUrl = (i) => {
       const probe = new Image();
-      probe.onload = () => { if (seq !== this.seq) return; this.img.style.backgroundImage = `url("${url}")`; this.img.classList.add('show'); };
-      probe.onerror = () => { // fall back to a canvas scene if the photo can't load
-        if (seq === this.seq) this.set(CANVAS_SCENES[0]);
+      probe.onload = () => {
+        if (seq !== this.seq) return;
+        if (yt && probe.naturalWidth < 200 && i + 1 < urls.length) { tryUrl(i + 1); return; }
+        this.img.style.backgroundImage = `url("${urls[i]}")`;
+        this.img.classList.add('show');
       };
-      probe.src = url;
+      probe.onerror = () => {
+        if (seq !== this.seq) return;
+        if (i + 1 < urls.length) tryUrl(i + 1);
+        else if (!yt) this.set(CANVAS_SCENES[0]); // fall back to a canvas scene if the photo can't load
+      };
+      probe.src = urls[i];
+    };
+    tryUrl(0);
+    if (yt && !this.reduced) {
+      this.yt.load(def.yt, {
+        start: def.span ? Math.random() * def.span : 0,
+        onPlaying: () => { if (seq === this.seq) this.ytEl.classList.add('show'); },
+        onPause: () => { if (seq === this.seq) this.ytEl.classList.remove('show'); }, // the cover picture shows meanwhile
+        onFail: () => { if (seq === this.seq) this._stopYt(); },
+      });
     }
   }
 

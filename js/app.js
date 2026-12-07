@@ -1,18 +1,18 @@
-import { $, $$, h, fmtTimer, fmtDuration, debounce, uid, netLog, netLogText } from './util.js?v=20261206a';
-import { icon } from './icons.js?v=20261206a';
-import { load, save, loadSettings, PRESETS, DEFAULT_SETTINGS, addSession, statsSummary, getLog, setLog, mergeLogs, logAccount, WATER_GOAL_ML, BOTTLE_ML, waterEvents, waterToday, addWater, fmtLitres, loadTasks, saveTasks as storeTasks, taskEvents } from './store.js?v=20261206a';
-import { syncNow, signInSync, signOutSync, syncEvents, syncStatus, lastSyncAt, hasUnsynced, syncAvailable, registerTimerSync, timerTouched, adoptAccount } from './sync.js?v=20261206a';
-import { quoteOfTheDay } from './quotes.js?v=20261206a';
-import { Timer } from './timer.js?v=20261206a';
-import { sound, SOUND_LIST, SOUND_PRESETS, ALERTS, SFX } from './sounds.js?v=20261206a';
-import { SceneRenderer, CANVAS_SCENES, VIDEO_SCENES, VIDEO_GROUPS, LEGACY_SCENES, GROUP_CREDITS } from './scenes.js?v=20261206a';
-import { Room, newRoom, parseInvite, roomSupported, MAX_PEOPLE } from './room.js?v=20261206a';
-import { Voice, voiceSupported, outputSupported } from './voice.js?v=20261206a';
-import { Ringtone } from './ring.js?v=20261206a';
-import { Popout, popoutSupported } from './popout.js?v=20261206a';
-import { Buddy, glassMl } from './buddy.js?v=20261206a';
-import { authConfigured, verifyIdToken, renderSignIn, promptSignIn, setSignInHint, signOut, decodeJwt, tokenTtl, profileFromToken, roomNonceInput } from './auth.js?v=20261206a';
-import { sha256b64u } from './crypto.js?v=20261206a';
+import { $, $$, h, fmtTimer, fmtDuration, debounce, uid, netLog, netLogText } from './util.js?v=20261206b';
+import { icon } from './icons.js?v=20261206b';
+import { load, save, loadSettings, PRESETS, DEFAULT_SETTINGS, addSession, statsSummary, getLog, setLog, mergeLogs, logAccount, WATER_GOAL_ML, BOTTLE_ML, waterEvents, waterToday, addWater, fmtLitres, loadTasks, saveTasks as storeTasks, taskEvents } from './store.js?v=20261206b';
+import { syncNow, signInSync, signOutSync, syncEvents, syncStatus, lastSyncAt, hasUnsynced, syncAvailable, registerTimerSync, timerTouched, adoptAccount } from './sync.js?v=20261206b';
+import { quoteOfTheDay } from './quotes.js?v=20261206b';
+import { Timer } from './timer.js?v=20261206b';
+import { sound, SOUND_LIST, SOUND_PRESETS, ALERTS, SFX } from './sounds.js?v=20261206b';
+import { SceneRenderer, CANVAS_SCENES, VIDEO_SCENES, VIDEO_GROUPS, LEGACY_SCENES, GROUP_CREDITS, ytPoster, ytThumb } from './scenes.js?v=20261206b';
+import { Room, newRoom, parseInvite, roomSupported, MAX_PEOPLE } from './room.js?v=20261206b';
+import { Voice, voiceSupported, outputSupported } from './voice.js?v=20261206b';
+import { Ringtone } from './ring.js?v=20261206b';
+import { Popout, popoutSupported } from './popout.js?v=20261206b';
+import { Buddy, glassMl } from './buddy.js?v=20261206b';
+import { authConfigured, verifyIdToken, renderSignIn, promptSignIn, setSignInHint, signOut, decodeJwt, tokenTtl, profileFromToken, roomNonceInput } from './auth.js?v=20261206b';
+import { sha256b64u } from './crypto.js?v=20261206b';
 
 // Refuse to run inside someone else's frame (clickjacking)
 if (window.top !== window.self) {
@@ -1148,10 +1148,17 @@ function ensureMusicPlayer() {
 }
 
 /* ================= themes ================= */
-const allScenes = () => [...CANVAS_SCENES, ...VIDEO_SCENES, ...customScenes.map((c) => ({ ...c, kind: 'photo', custom: true }))];
+// your own backgrounds: a photo (uploaded or linked) or a YouTube video
+const customDef = (c) => (YT_ID.test(c.yt)
+  ? { ...c, kind: 'youtube', custom: true, poster: ytPoster(c.yt), thumb: ytThumb(c.yt) }
+  : { ...c, kind: 'photo', custom: true, thumb: c.url });
+const allScenes = () => [...CANVAS_SCENES, ...VIDEO_SCENES, ...customScenes.map(customDef)];
+const YT_ID = /^[\w-]{11}$/;
+const ytIdOf = (link) => { const m = parseMusic(link); return m?.kind === 'youtube' && YT_ID.test(m.id) ? m.id : null; };
 // the message that shares a theme with the room, or null if it can't be shared (uploaded photos stay on this device)
 function sceneMsg(def) {
   if (!def) return null;
+  if (def.custom && def.kind === 'youtube') return { t: 'scene', yt: def.yt, name: def.name };
   if (def.custom) return def.url.startsWith('data:') ? null : { t: 'scene', url: def.url, name: def.name };
   return { t: 'scene', id: def.id };
 }
@@ -1161,7 +1168,7 @@ function setScene(id, { quiet, fromRoom } = {}) {
   scenes.set(def);
   S.scene = def.id; persist();
   document.body.classList.toggle('tone-light', def.tone === 'light');
-  document.body.classList.toggle('photo', def.kind === 'photo' || def.kind === 'video');
+  document.body.classList.toggle('photo', def.kind !== 'canvas');
   $$('.theme').forEach((t) => t.classList.toggle('on', t.dataset.id === def.id));
   if (!quiet) sendStatusSoon();
   if (!quiet && !fromRoom && S.roomThemeSync && room.connected) { const m = sceneMsg(def); if (m) room.send(m); }
@@ -1172,11 +1179,15 @@ function buildThemesPanel() {
   const p = $('#panel-themes');
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
   file.addEventListener('change', () => { if (file.files[0]) addCustomImage(file.files[0]); file.value = ''; });
-  const url = h('input', { class: 'field', placeholder: 'Or paste an image URL' });
+  const url = h('input', { class: 'field', placeholder: 'Or paste an image or YouTube link' });
   const addUrl = () => {
     const v = url.value.trim();
-    if (!/^https?:\/\//i.test(v)) { toast('Paste a full image link starting with https://'); return; }
-    const c = { id: `c${uid(6)}`, name: 'My image', url: v };
+    if (!/^https?:\/\//i.test(v)) { toast('Paste a full image or YouTube link starting with https://'); return; }
+    const yt = ytIdOf(v);
+    if (!yt && /^https?:\/\/([\w-]+\.)*(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(v)) { toast('Open the video itself on YouTube and copy that link'); return; }
+    const had = yt && customScenes.find((x) => x.yt === yt);
+    if (had) { url.value = ''; setScene(had.id); return; }
+    const c = yt ? { id: `c${uid(6)}`, name: 'YouTube video', yt } : { id: `c${uid(6)}`, name: 'My image', url: v };
     customScenes.push(c); save('customScenes', customScenes); url.value = '';
     renderThemeGrids(); setScene(c.id);
   };
@@ -1221,8 +1232,8 @@ function renderThemeGrids() {
     gp.append(h('h3', { text: g }), grid);
     if (GROUP_CREDITS[g]) gp.append(h('p', { class: 'note credit', text: GROUP_CREDITS[g] }));
   }
-  for (const c of customScenes) gu.append(themeTile({ ...c, custom: true }, c.url));
-  if (!customScenes.length) gu.append(h('p', { class: 'note', style: { gridColumn: '1 / -1' }, text: 'Upload a photo or paste an image link to make it your background.' }));
+  for (const c of customScenes) { const d = customDef(c); gu.append(themeTile(d, d.thumb)); }
+  if (!customScenes.length) gu.append(h('p', { class: 'note', style: { gridColumn: '1 / -1' }, text: 'Upload a photo, or paste an image or YouTube link, to make it your background. YouTube videos play muted, on a loop.' }));
 }
 
 function addCustomImage(f) {
@@ -1985,6 +1996,20 @@ room.on('message', (msg, from) => {
         if (builtIn.id === S.scene) break;
         if (S.roomThemeSync) { setScene(builtIn.id, { fromRoom: true }); toast(`${who} switched the theme to “${builtIn.name}”`, { timeout: 3000 }); break; }
         toast(`${who} shared the “${builtIn.name}” theme`, { action: { label: 'Use it', fn: () => setScene(builtIn.id) }, timeout: 8000 });
+        break;
+      }
+      // a YouTube video someone added as their own background
+      const yt = typeof msg.yt === 'string' && YT_ID.test(msg.yt) ? msg.yt : null;
+      if (yt) {
+        const mine = () => customScenes.find((x) => x.yt === yt);
+        const useIt = (opts) => {
+          let c = mine();
+          if (!c) { c = { id: `c${uid(6)}`, name: str(msg.name, 30) || 'YouTube video', yt }; customScenes.push(c); save('customScenes', customScenes); renderThemeGrids(); }
+          if (c.id !== S.scene) setScene(c.id, opts);
+        };
+        if (mine()?.id === S.scene) break;
+        if (S.roomThemeSync) { useIt({ fromRoom: true }); toast(`${who} switched to a YouTube background`, { timeout: 3000 }); break; }
+        toast(`${who} shared a YouTube background`, { timeout: 8000, action: { label: 'Use it', fn: () => useIt() } });
         break;
       }
       const url = str(msg.url, 2048);

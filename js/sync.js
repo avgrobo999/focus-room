@@ -14,9 +14,9 @@
  * it on; water goes day by day to the newest count. Timer runs carry an id, so a session shown
  * on two of your devices at once is logged once.
  */
-import { GOOGLE_CLIENT_ID, TEST, loadGsi, authConfigured } from './auth.js?v=20261206a';
-import { load, save, getLog, setLog, mergeLogs, logAccount, useAccount, dropAccountLog, logEvents, getTaskState, setTaskState, mergeTasks, taskEvents, waterEvents, waterRecord, applyWater, cleanWater } from './store.js?v=20261206a';
-import { dayKey } from './util.js?v=20261206a';
+import { GOOGLE_CLIENT_ID, TEST, loadGsi, authConfigured } from './auth.js?v=20261206b';
+import { load, save, getLog, setLog, mergeLogs, logAccount, useAccount, dropAccountLog, logEvents, getTaskState, setTaskState, mergeTasks, taskEvents, waterEvents, waterRecord, applyWater, cleanWater } from './store.js?v=20261206b';
+import { dayKey } from './util.js?v=20261206b';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const SCOPES = `${DRIVE_SCOPE} openid email profile`;

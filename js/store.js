@@ -1,4 +1,4 @@
-import { dayKey, uid } from './util.js?v=20261206a';
+import { dayKey, uid } from './util.js?v=20261206b';
 
 const PREFIX = 'focusroom:v1:';
 
