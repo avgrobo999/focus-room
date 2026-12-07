@@ -2,7 +2,7 @@
  * Procedural ambient soundscapes — everything is synthesized live with the
  * Web Audio API, so there are no audio files to download or license.
  */
-import { rand, pick } from './util.js?v=20261121e';
+import { rand, pick } from './util.js?v=20261206a';
 
 export const SOUND_LIST = [
   { id: 'rain', name: 'Rain', icon: 'cloud-rain', cat: 'Nature' },
@@ -452,7 +452,127 @@ class Engine {
     }
     setTimeout(() => out.disconnect(), 7000);
   }
+
+  /* ---------- soundboard: silly little sounds to send friends in a room ---------- */
+  sfx(kind, volume = 0.7) {
+    const play = SFX_PLAY[kind];
+    if (!play) return;
+    const ctx = this.ensure();
+    const out = this._gain(volume);
+    out.connect(ctx.destination);
+    play.call(this, out, ctx.currentTime + 0.03);
+    setTimeout(() => out.disconnect(), 5000);
+  }
+
+  /** a brassy note: detuned saws through a lowpass that opens as it's blown (wah: and closes again) */
+  _brass(out, t, { f, f1, dur, gain = 0.12, bright = 2600, vib = 0, wah = false, detune = 7 }) {
+    const ctx = this.ctx;
+    const lp = this._filter('lowpass', 350, 1.6);
+    const g = this._gain(0);
+    lp.connect(g).connect(out);
+    lp.frequency.setValueAtTime(350, t);
+    lp.frequency.linearRampToValueAtTime(bright, t + (wah ? 0.12 : 0.04));
+    if (wah) lp.frequency.linearRampToValueAtTime(bright * 0.35, t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.025);
+    g.gain.setValueAtTime(gain, t + dur * 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    let lfo = null;
+    if (vib) {
+      lfo = ctx.createOscillator(); lfo.frequency.value = 5.2;
+      const depth = this._gain(0);
+      depth.gain.setValueAtTime(0, t); depth.gain.linearRampToValueAtTime(vib, t + dur * 0.5);
+      lfo.connect(depth);
+      lfo.depth = depth;
+      lfo.start(t); lfo.stop(t + dur + 0.1);
+    }
+    for (const [type, d] of [['sawtooth', -detune], ['sawtooth', detune], ['square', 0]]) {
+      const o = ctx.createOscillator();
+      o.type = type; o.detune.value = d;
+      o.frequency.setValueAtTime(f, t);
+      if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      if (lfo) lfo.depth.connect(o.frequency);
+      o.connect(lp);
+      o.start(t); o.stop(t + dur + 0.1);
+    }
+  }
 }
+
+// each plays one sound into `out` starting at time t (called with the engine as this)
+const SFX_PLAY = {
+  quack(out, t) { // a nasal duck: buzzy, falling, through two "beak" formants, with a rough flutter
+    const ctx = this.ctx;
+    const g = this._gain(0), rough = this._gain(1);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.55, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.2, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+    const flutter = ctx.createOscillator(); flutter.type = 'square'; flutter.frequency.value = 48;
+    const fd = this._gain(0.35); flutter.connect(fd).connect(rough.gain);
+    flutter.start(t); flutter.stop(t + 0.35);
+    for (const [freq, q, a] of [[1150, 4, 1], [2500, 5, 0.6], [600, 3, 0.4]]) {
+      const bp = this._filter('bandpass', freq, q), lvl = this._gain(a);
+      rough.connect(bp).connect(lvl).connect(g);
+    }
+    g.connect(out);
+    for (const [type, d] of [['sawtooth', 0], ['square', 12]]) {
+      const o = ctx.createOscillator(); o.type = type; o.detune.value = d;
+      o.frequency.setValueAtTime(480, t);
+      o.frequency.linearRampToValueAtTime(560, t + 0.04);
+      o.frequency.exponentialRampToValueAtTime(330, t + 0.26);
+      o.connect(rough); o.start(t); o.stop(t + 0.32);
+    }
+  },
+  airhorn(out, t) { // doot, doot, dooooot
+    for (const [at, len] of [[0, 0.13], [0.19, 0.13], [0.38, 0.95]]) {
+      for (const f of [440, 466.2, 554.4]) this._brass(out, t + at, { f, f1: len > 0.5 ? f * 0.97 : 0, dur: len, gain: 0.075, bright: 4800, detune: 14 });
+    }
+  },
+  trombone(out, t) { // wah, wah, wah, waaaaah
+    [[293.66, 0.38], [277.18, 0.38], [261.63, 0.38], [246.94, 1.45]].forEach(([f, len], i) =>
+      this._brass(out, t + i * 0.44, { f, f1: i === 3 ? f * 0.985 : 0, dur: len, gain: 0.16, bright: 1900, wah: true, vib: i === 3 ? 6 : 0 }));
+  },
+  ping(out, t) { // a bright little two-note pop
+    this._tone(out, t, { f0: 987.8, dur: 0.22, gain: 0.6, type: 'triangle', attack: 0.003 });
+    this._tone(out, t + 0.085, { f0: 1480, dur: 0.4, gain: 0.55, type: 'triangle', attack: 0.003 });
+    this._tone(out, t + 0.085, { f0: 2960, dur: 0.12, gain: 0.08, attack: 0.002 });
+  },
+  clap(out, t) { // a polite golf clap
+    let at = 0;
+    for (let i = 0; i < 8; i++) {
+      const pan = rand(-0.15, 0.15), g = i > 5 ? 1.3 : 1.9;
+      this._burst(out, t + at, { dur: 0.07, freq: rand(1500, 2100), Q: 0.9, gain: g, pan });
+      this._burst(out, t + at + 0.004, { dur: 0.035, freq: 900, Q: 1.2, gain: g * 0.6, pan });
+      at += rand(0.27, 0.36) * (i > 5 ? 1.35 : 1);
+    }
+  },
+  crickets(out, t) { // ...awkward silence
+    for (const [f, off, pan, g] of [[4400, 0, -0.5, 0.35], [4900, 0.22, 0.5, 0.25]]) {
+      for (let c = 0; c < 4; c++) {
+        for (let p = 0; p < 3; p++) this._tone(out, t + off + c * 0.52 + p * 0.042, { f0: f, dur: 0.028, gain: g, attack: 0.004, pan });
+      }
+    }
+  },
+  badumtss(out, t) { // ba-dum... tss
+    this._tone(out, t, { f0: 200, f1: 110, dur: 0.28, gain: 0.55, attack: 0.002 });
+    this._burst(out, t, { dur: 0.03, freq: 2500, Q: 0.8, gain: 0.15 });
+    this._tone(out, t + 0.17, { f0: 150, f1: 82, dur: 0.34, gain: 0.55, attack: 0.002 });
+    this._burst(out, t + 0.17, { dur: 0.03, freq: 2000, Q: 0.8, gain: 0.15 });
+    this._burst(out, t + 0.5, { dur: 1.3, freq: 7000, Q: 0.6, type: 'highpass', gain: 0.22 });
+    this._burst(out, t + 0.5, { dur: 0.7, freq: 10500, Q: 1.5, gain: 0.12 });
+  },
+};
+
+/** [id, emoji, name, what friends see: "Ana quacked"] */
+export const SFX = [
+  ['quack', '🦆', 'Quack', 'quacked'],
+  ['airhorn', '📯', 'Air horn', 'blew the air horn'],
+  ['trombone', '🎺', 'Sad trombone', 'played the sad trombone'],
+  ['ping', '🔔', 'Ping', 'pinged you'],
+  ['clap', '👏', 'Golf clap', 'gave a golf clap'],
+  ['crickets', '🦗', 'Crickets', 'sent crickets'],
+  ['badumtss', '🥁', 'Ba dum tss', 'went ba dum tss'],
+];
 
 export const sound = new Engine();
 

@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="fonts/fonts.css">
-  <link rel="stylesheet" href="css/style.css?v=20261121e">
+  <link rel="stylesheet" href="css/style.css?v=20261206a">
 </head>
 <body class="mode-home">
   <div id="bg" aria-hidden="true">
@@ -27,7 +27,7 @@
 
   <header id="top">
     <div class="brand"><span class="brand-mark"></span><span class="brand-name">focusroom</span></div>
-    <button id="friend-chip" class="glass chip" hidden></button>
+    <div id="friend-chip" class="glass chip" hidden><button id="chip-main" class="chip-main" title="Open the study room"></button><div id="sfx-tray" class="sfx-tray" role="group" aria-label="Send a sound to the room"></div></div>
     <div id="call-bar" class="glass call-bar" role="group" aria-label="Voice call" hidden></div>
     <div id="top-right">
       <blockquote id="quote" class="quote" title="Click to show it big" tabindex="0" role="button">
@@ -99,9 +99,10 @@
 
   <footer id="bottom">
     <div id="water" class="water glass" role="group" aria-label="Water today">
-      <span class="water-drop" aria-hidden="true">💧</span>
+      <button id="water-drop" class="water-drop" type="button" title="I drank some water" aria-label="Add water">💧</button>
       <div id="water-slots" class="water-slots"></div>
       <span id="water-amt" class="water-amt">0 / 3 L</span>
+      <button id="water-add" class="water-add" type="button" title="Add a glass, a bottle or any amount" aria-label="Add water" aria-expanded="false" aria-controls="water-pop">+</button>
     </div>
     <div id="mode-switch" class="mode-switch glass" role="tablist" aria-label="Mode">
       <button data-mode="ambient" data-icon="flower-2" title="Ambient (1)"><span>Ambient</span></button>
@@ -123,6 +124,6 @@
   <div id="toasts" aria-live="polite"></div>
 
   <script src="vendor/peerjs.min.js" defer></script>
-  <script type="module" src="js/app.js?v=20261121e"></script>
+  <script type="module" src="js/app.js?v=20261206a"></script>
 </body>
 </html>

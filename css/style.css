@@ -86,6 +86,16 @@ body.photo.tone-light #bg-shade { background: radial-gradient(ellipse 70% 60% at
   position: absolute; left: 50%; transform: translateX(-50%); top: max(16px, env(safe-area-inset-top));
   display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; border-radius: 999px; font-size: 14px; white-space: nowrap;
 }
+.chip { padding: 6px; gap: 6px; }
+.chip-main { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; min-width: 0; }
+.chip-main .t { overflow: hidden; text-overflow: ellipsis; }
+/* the soundboard: quack, air horn... for everyone in the room */
+.sfx-tray { display: flex; align-items: center; gap: 2px; padding-left: 6px; border-left: 1px solid rgba(255,255,255,.16); }
+.sfx { width: 32px; height: 32px; border-radius: 50%; border: 0; background: none; color: inherit; font-size: 17px; line-height: 1; display: grid; place-items: center; cursor: pointer; transition: transform .15s, background .2s; }
+.sfx:hover, .sfx:focus-visible { background: rgba(255,255,255,.16); transform: translateY(-1px) scale(1.08); }
+.sfx:active { transform: scale(.92); }
+.sfx-toggle { color: var(--muted); }
+.sfx-toggle .ic { width: 15px; height: 15px; }
 .chip .muted { color: var(--muted); }
 .chip .live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
@@ -232,7 +242,17 @@ body:not(.nav-open) .dock { opacity: 0; visibility: hidden; transform: translate
 .water { position: relative; overflow: hidden; margin-right: auto; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px 0 12px; border-radius: 999px; }
 .water::before { content: ''; position: absolute; inset: 0; width: var(--pct, 0%); background: linear-gradient(90deg, rgba(98,191,248,.28), rgba(98,191,248,.5)); transition: width .6s var(--ease); pointer-events: none; }
 .water > * { position: relative; }
-.water-drop { font-size: 18px; line-height: 1; }
+.water-drop { font-size: 18px; line-height: 1; padding: 4px; margin: -4px; border: 0; background: none; border-radius: 50%; cursor: pointer; transition: transform .15s; }
+.water-drop:hover { transform: scale(1.15); }
+.water-add { width: 28px; height: 28px; margin-right: -6px; border-radius: 50%; border: 0; display: grid; place-items: center; background: rgba(98,191,248,.85); color: #0d2b45; font: 700 19px/1 inherit; cursor: pointer; transition: transform .15s, background .2s; }
+.water-add:hover { background: #8fd2fb; transform: scale(1.08); }
+.water-slot.part { border-color: #62bff8; background: linear-gradient(to top, rgba(98,191,248,.85) var(--f, 0%), transparent var(--f, 0%)); }
+.water-pop { position: fixed; z-index: 30; left: 26px; bottom: calc(86px + env(safe-area-inset-bottom)); width: min(320px, calc(100vw - 32px)); padding: 14px; border-radius: 18px; display: flex; flex-direction: column; gap: 10px; }
+.water-pop[hidden] { display: none; }
+.water-pop .wp-title { margin: 0; font-weight: 600; }
+.water-pop .wp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.water-pop .wp-row .field { width: 96px; }
+.water-pop .linkish { margin: 0; align-self: flex-start; padding: 0; }
 .water-slots { display: flex; gap: 5px; }
 .water-slot { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line-strong); color: transparent; transition: background .25s, border-color .25s, transform .15s; }
 .water-slot svg { width: 14px; height: 14px; }
@@ -249,10 +269,16 @@ body:not(.nav-open) .dock { opacity: 0; visibility: hidden; transform: translate
   .water-slot { width: 22px; height: 22px; }
   .water-slot svg { width: 12px; height: 12px; }
   .water-amt { font-size: 12.5px; }
+  .water-add { width: 24px; height: 24px; font-size: 16px; }
+  .water-pop { left: auto; right: 10px; bottom: calc(108px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 760px) and (max-height: 500px) { .water-amt { display: none; } }
 
-body.idle #bottom, body.idle #side-nav, body.idle .brand, body.idle .chip { opacity: 0; }
+body.idle #bottom, body.idle #side-nav, body.idle .brand { opacity: 0; }
+/* the room tab stays within reach in every mode, just quieter while you focus */
+.chip { transition: opacity .4s; }
+body.idle .chip { opacity: .5; }
+body.idle .chip:hover, body.idle .chip:focus-within { opacity: 1; }
 body.idle { cursor: none; }
 
 /* ---------- panels ---------- */
@@ -484,7 +510,11 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
   #top { padding: max(14px, env(safe-area-inset-top)) 16px 0; }
   #top-right { max-width: 60vw; }
   .quote p { font-size: 16px; }
-  .chip { top: auto; bottom: calc(72px + env(safe-area-inset-bottom)); max-width: 92vw; overflow: hidden; }
+  .chip { top: auto; bottom: calc(112px + env(safe-area-inset-bottom)); max-width: 94vw; overflow-x: auto; scrollbar-width: none; }
+  .sfx { width: 30px; height: 30px; font-size: 16px; }
+  /* phones: with the soundboard open, the faces are enough; tap them for the room */
+  .chip:has(.sfx-tray.open) .chip-main .t { display: none; }
+  .chip:has(.sfx-tray.open) .chip-main { padding-right: 2px; }
   #bottom { align-items: center; padding: 0 10px max(10px, env(safe-area-inset-bottom)); gap: 8px; }
   /* phones: the hamburger sits bottom left, and the menu opens upwards over the page */
   :root { --menu-w: 44px; --nav-w: 172px; }

@@ -1,18 +1,18 @@
-import { $, $$, h, fmtTimer, fmtDuration, debounce, uid, netLog, netLogText } from './util.js?v=20261121e';
-import { icon } from './icons.js?v=20261121e';
-import { load, save, loadSettings, PRESETS, DEFAULT_SETTINGS, addSession, statsSummary, getLog, setLog, mergeLogs, logAccount, WATER_GOAL_ML, BOTTLE_ML, waterEvents, waterToday, setWaterMl, fmtLitres, loadTasks, saveTasks as storeTasks, taskEvents } from './store.js?v=20261121e';
-import { syncNow, signInSync, signOutSync, syncEvents, syncStatus, lastSyncAt, hasUnsynced, syncAvailable, registerTimerSync, timerTouched, adoptAccount } from './sync.js?v=20261121e';
-import { quoteOfTheDay } from './quotes.js?v=20261121e';
-import { Timer } from './timer.js?v=20261121e';
-import { sound, SOUND_LIST, SOUND_PRESETS, ALERTS } from './sounds.js?v=20261121e';
-import { SceneRenderer, CANVAS_SCENES, VIDEO_SCENES, VIDEO_GROUPS, LEGACY_SCENES } from './scenes.js?v=20261121e';
-import { Room, newRoom, parseInvite, roomSupported, MAX_PEOPLE } from './room.js?v=20261121e';
-import { Voice, voiceSupported, outputSupported } from './voice.js?v=20261121e';
-import { Ringtone } from './ring.js?v=20261121e';
-import { Popout, popoutSupported } from './popout.js?v=20261121e';
-import { Buddy } from './buddy.js?v=20261121e';
-import { authConfigured, verifyIdToken, renderSignIn, promptSignIn, setSignInHint, signOut, decodeJwt, tokenTtl, profileFromToken, roomNonceInput } from './auth.js?v=20261121e';
-import { sha256b64u } from './crypto.js?v=20261121e';
+import { $, $$, h, fmtTimer, fmtDuration, debounce, uid, netLog, netLogText } from './util.js?v=20261206a';
+import { icon } from './icons.js?v=20261206a';
+import { load, save, loadSettings, PRESETS, DEFAULT_SETTINGS, addSession, statsSummary, getLog, setLog, mergeLogs, logAccount, WATER_GOAL_ML, BOTTLE_ML, waterEvents, waterToday, addWater, fmtLitres, loadTasks, saveTasks as storeTasks, taskEvents } from './store.js?v=20261206a';
+import { syncNow, signInSync, signOutSync, syncEvents, syncStatus, lastSyncAt, hasUnsynced, syncAvailable, registerTimerSync, timerTouched, adoptAccount } from './sync.js?v=20261206a';
+import { quoteOfTheDay } from './quotes.js?v=20261206a';
+import { Timer } from './timer.js?v=20261206a';
+import { sound, SOUND_LIST, SOUND_PRESETS, ALERTS, SFX } from './sounds.js?v=20261206a';
+import { SceneRenderer, CANVAS_SCENES, VIDEO_SCENES, VIDEO_GROUPS, LEGACY_SCENES, GROUP_CREDITS } from './scenes.js?v=20261206a';
+import { Room, newRoom, parseInvite, roomSupported, MAX_PEOPLE } from './room.js?v=20261206a';
+import { Voice, voiceSupported, outputSupported } from './voice.js?v=20261206a';
+import { Ringtone } from './ring.js?v=20261206a';
+import { Popout, popoutSupported } from './popout.js?v=20261206a';
+import { Buddy, glassMl } from './buddy.js?v=20261206a';
+import { authConfigured, verifyIdToken, renderSignIn, promptSignIn, setSignInHint, signOut, decodeJwt, tokenTtl, profileFromToken, roomNonceInput } from './auth.js?v=20261206a';
+import { sha256b64u } from './crypto.js?v=20261206a';
 
 // Refuse to run inside someone else's frame (clickjacking)
 if (window.top !== window.self) {
@@ -523,7 +523,7 @@ const buddy = new Buddy({
   notify: (title, body) => notify(title, body),
 });
 
-/* ---------- water bar: six 500 ml bottles to a 3 L day ---------- */
+/* ---------- water bar: six 500 ml bottles to a 3 L day, filled by however much you drink ---------- */
 const WATER_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 const waterEl = $('#water');
 const waterSlots = [];
@@ -537,12 +537,14 @@ function renderWater() {
   const { ml } = waterToday();
   if (ml === waterShown) return;
   waterShown = ml;
-  const done = Math.floor(ml / BOTTLE_ML);
   waterSlots.forEach((b, i) => {
-    const on = i < done;
+    const f = Math.min(1, Math.max(0, (ml - i * BOTTLE_ML) / BOTTLE_ML)); // how full this bottle is
+    const on = f >= 1;
     b.classList.toggle('on', on);
+    b.classList.toggle('part', f > 0 && !on);
+    b.style.setProperty('--f', `${Math.round(f * 100)}%`);
     b.setAttribute('aria-pressed', on);
-    b.title = on ? 'Untick a bottle' : 'Tick when you finish a 500 ml bottle';
+    b.title = on ? 'Untick a bottle (−500 ml)' : f > 0 ? `${Math.round(f * BOTTLE_ML)} of ${BOTTLE_ML} ml · tick to add a ${BOTTLE_ML} ml bottle` : `Tick when you finish a ${BOTTLE_ML} ml bottle`;
     b.setAttribute('aria-label', `Bottle ${i + 1} of ${waterSlots.length}`);
   });
   waterEl.style.setProperty('--pct', `${Math.min(100, (ml / WATER_GOAL_ML) * 100)}%`);
@@ -550,14 +552,59 @@ function renderWater() {
   $('#water-amt').textContent = `${fmtLitres(ml)} / ${fmtLitres(WATER_GOAL_ML)} L`;
   waterEl.title = `Water today: ${fmtLitres(ml)} L of ${fmtLitres(WATER_GOAL_ML)} L`;
 }
+/** you drank `ml` (or took it back): the bar fills, and the buddy hears about it */
+const waterUndo = [];
+function drink(ml, { quiet = false } = {}) {
+  if (!ml) return;
+  const before = waterToday().ml;
+  const after = addWater(ml).ml;
+  if (after === before) return;
+  if (ml > 0) {
+    waterUndo.push(after - before);
+    if (buddy.waterWaiting) buddy.reply('bottled'); // she was asking: that's her answer
+    else if (S.waterRemind) buddy.setWater(true); // you just drank, so she waits a while before asking
+    if (!quiet && !buddy.waterWaiting) { floatEmoji('💧', 3); if (after < WATER_GOAL_ML) toast(`+${after - before} ml · ${fmtLitres(after)} of ${fmtLitres(WATER_GOAL_ML)} L today 💧`, { timeout: 2400 }); }
+  }
+}
 /** an empty bottle ticks one more off; a ticked one takes the last tick back */
 function tickBottle(i) {
   const { ml } = waterToday();
-  if (i < Math.floor(ml / BOTTLE_ML)) { setWaterMl(ml - BOTTLE_ML); return; }
-  setWaterMl(ml + BOTTLE_ML);
-  if (buddy.waterWaiting) buddy.reply('bottled'); // she was asking: that's her answer
-  else if (S.waterRemind) buddy.setWater(true); // you just drank, so she waits a while before asking
+  if (i < Math.floor(ml / BOTTLE_ML)) { drink(-BOTTLE_ML); return; }
+  drink(BOTTLE_ML, { quiet: true });
 }
+// "+": a glass, a bottle, or any amount you type
+const waterPop = h('div', { class: 'water-pop glass', id: 'water-pop', role: 'dialog', 'aria-label': 'Add water', hidden: true });
+document.body.append(waterPop);
+function openWaterPop(show = waterPop.hidden) {
+  waterPop.hidden = !show;
+  $('#water-add').setAttribute('aria-expanded', String(show));
+  if (!show) return;
+  const glass = glassMl(S);
+  const amount = h('input', { type: 'number', class: 'field', min: 10, max: 3000, step: 10, placeholder: 'ml', 'aria-label': 'How much you drank, in ml' });
+  const add = (ml) => { drink(ml); openWaterPop(false); };
+  const typed = (e) => {
+    e.preventDefault();
+    const v = Math.round(Number(amount.value));
+    if (v >= 10 && v <= 3000) add(v); else { amount.focus(); toast('Type an amount between 10 and 3000 ml'); }
+  };
+  waterPop.innerHTML = '';
+  waterPop.append(...[
+    h('p', { class: 'wp-title', text: 'I drank…' }),
+    h('div', { class: 'wp-row' },
+      h('button', { class: 'btn small', text: `🥛 A glass · ${glass} ml`, onclick: () => add(glass) }),
+      h('button', { class: 'btn small', text: `🧴 A bottle · ${BOTTLE_ML} ml`, onclick: () => add(BOTTLE_ML) })),
+    h('form', { class: 'wp-row', onsubmit: typed }, amount, h('span', { class: 'sub', text: 'ml' }), h('button', { class: 'btn small solid', type: 'submit', text: 'Add' })),
+    waterUndo.length || waterToday().ml ? h('button', {
+      class: 'linkish', type: 'button', text: waterUndo.length ? `Undo the last ${waterUndo[waterUndo.length - 1]} ml` : 'Take 250 ml off',
+      onclick: () => { drink(-(waterUndo.pop() || 250)); openWaterPop(false); },
+    }) : null,
+  ].filter(Boolean));
+  setTimeout(() => amount.focus({ preventScroll: true }), 30);
+}
+$('#water-add').addEventListener('click', (e) => { e.stopPropagation(); openWaterPop(); });
+$('#water-drop').addEventListener('click', (e) => { e.stopPropagation(); openWaterPop(); });
+document.addEventListener('pointerdown', (e) => { if (!waterPop.hidden && !e.target.closest('#water-pop, #water-add, #water-drop')) openWaterPop(false); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !waterPop.hidden) openWaterPop(false); });
 let waterWas = waterToday().ml;
 waterEvents.addEventListener('change', (e) => {
   const { ml } = waterToday();
@@ -1172,6 +1219,7 @@ function renderThemeGrids() {
     const grid = h('div', { class: 'theme-grid' });
     for (const s of VIDEO_SCENES) if (s.group === g) grid.append(themeTile(s, s.thumb));
     gp.append(h('h3', { text: g }), grid);
+    if (GROUP_CREDITS[g]) gp.append(h('p', { class: 'note credit', text: GROUP_CREDITS[g] }));
   }
   for (const c of customScenes) gu.append(themeTile({ ...c, custom: true }, c.url));
   if (!customScenes.length) gu.append(h('p', { class: 'note', style: { gridColumn: '1 / -1' }, text: 'Upload a photo or paste an image link to make it your background.' }));
@@ -1383,6 +1431,7 @@ function buildSettingsPanel() {
     h('h3', { text: 'Your buddy' }),
     row('Cheer when a session ends', tog('buddyCheer'), 'She runs in with a flying kiss, a hug or a wink'),
     row('Water reminders', tog('waterRemind', (v) => buddy.setWater(v)), 'She brings you a glass of water every 15–20 minutes'),
+    row('A glass of water is', num('glassMl', 50, 1000), 'ml: what “I had a glass” adds to your water bar'),
     row('Keep her on screen', tog('buddyStay', () => buddy.render()), 'Otherwise she only comes by to cheer and bring water'),
     row('Where she stands', h('span', { class: 'row' },
       h('button', { class: 'btn small', text: 'Move her', onclick: () => { openPanel(null); buddy.placeHer(); } })), 'Drag her anywhere on the screen, any time'),
@@ -1392,6 +1441,7 @@ function buildSettingsPanel() {
     h('h3', { text: 'Study room' }),
     row('Sync timers', tog('roomSyncDefault', () => renderRoom()), 'Start, pause and skip together when friends join your room'),
     row('Sync themes', tog('roomThemeSync', () => renderRoom()), 'Your theme changes go to the room, and friends’ come to you'),
+    row('Friends’ soundboard', tog('friendSounds'), 'Hear the quacks, air horns and pings friends send from the room tab at the top (at the alert volume)'),
     h('h3', { text: 'Your data' }),
     h('p', { class: 'note', text: 'Themes, sounds and the rest of your settings are saved in this browser only. Back them up to move them to another device. Your tasks, focus log, timer (with its settings) and water can follow your Google account: press Sync with Google above.' }, ' ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener', text: 'Privacy' })),
     h('div', { class: 'row', style: { flexWrap: 'wrap' } },
@@ -1446,7 +1496,7 @@ const num = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.m
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 // one budget per person, so one chatty friend can't use up everyone else's
 const throttle = (ms) => { const last = new Map(); return (key = '') => { const n = Date.now(); if (n - (last.get(key) || 0) < ms) return false; last.set(key, n); return true; }; };
-const allowReact = throttle(600), allowEvent = throttle(1500), allowChat = throttle(250), allowTimerToast = throttle(1200), allowScene = throttle(5000), allowLostToast = throttle(8000), allowVoiceToast = throttle(4000);
+const allowReact = throttle(600), allowSfx = throttle(900), allowEvent = throttle(1500), allowChat = throttle(250), allowTimerToast = throttle(1200), allowScene = throttle(5000), allowLostToast = throttle(8000), allowVoiceToast = throttle(4000);
 
 function cleanSnap(s) {
   if (!s || typeof s !== 'object' || !TYPES.has(s.type) || !PHASES.has(s.phase)) return null;
@@ -1914,6 +1964,14 @@ room.on('message', (msg, from) => {
     case 'react':
       if (REACTS.includes(msg.emoji) && allowReact(from.mid)) { floatEmoji(msg.emoji, REACT_BURST(), { spread: true }); toast(`${who} sent ${msg.emoji}`, { timeout: 2600 }); }
       break;
+    case 'sfx': { // a friend's soundboard sound
+      const fx = SFX.find(([id]) => id === msg.id);
+      if (!fx || !allowSfx(from.mid)) break;
+      if (S.friendSounds) sound.sfx(fx[0], S.alertVolume);
+      floatEmoji(fx[1], 6, { spread: true });
+      toast(`${fx[1]} ${who} ${fx[3]}`, { timeout: 2600 });
+      break;
+    }
     case 'event':
       if (!allowEvent(from.mid)) break;
       if (msg.kind === 'complete') friendFinished(who, num(msg.minutes, 0, 600) ?? 0);
@@ -2411,10 +2469,11 @@ function renderVoice() {
 }
 
 function updateChip() {
-  const chip = $('#friend-chip');
+  const box = $('#friend-chip'), chip = $('#chip-main');
   const st = room.state;
-  if (['idle', 'full', 'badkey', 'denied', 'error'].includes(st)) { chip.hidden = true; chip._key = null; return; }
-  chip.hidden = false;
+  if (['idle', 'full', 'badkey', 'denied', 'error'].includes(st)) { box.hidden = true; chip._key = null; return; }
+  box.hidden = false;
+  renderSfxTray();
   const friends = room.friends;
   if (room.connected) {
     const key = friends.map((f) => f.mid).join(',');
@@ -2439,7 +2498,36 @@ function updateChip() {
       h('span', { class: 'muted', text: st === 'waiting' || st === 'connected' ? 'Room open · waiting for friends' : st === 'verifying' ? 'Verifying…' : st === 'reconnecting' ? 'Reconnecting to the room…' : 'Opening room…' }));
   }
 }
-$('#friend-chip').addEventListener('click', () => openPanel('room'));
+$('#chip-main').addEventListener('click', () => openPanel('room'));
+
+/* the soundboard on the room tab: quacks, air horns and the like, heard by everyone in the room */
+function renderSfxTray() {
+  const tray = $('#sfx-tray');
+  const open = S.sfxOpen !== false;
+  if (tray._open === open) return;
+  tray._open = open;
+  tray.innerHTML = '';
+  tray.classList.toggle('open', open);
+  if (open) {
+    for (const [id, emoji, name] of SFX) {
+      tray.append(h('button', { class: 'sfx', text: emoji, title: `${name}: plays for everyone in the room`, 'aria-label': `Send ${name}`, onclick: () => sendSfx(id) }));
+    }
+  }
+  tray.append(h('button', {
+    class: 'sfx sfx-toggle', html: icon(open ? 'x' : 'volume-2'),
+    title: open ? 'Hide the soundboard' : 'Soundboard: send a quack, an air horn…', 'aria-expanded': String(open),
+    onclick: () => { S.sfxOpen = !open; persist(); renderSfxTray(); },
+  }));
+}
+const allowMySfx = throttle(700);
+function sendSfx(id) {
+  const fx = SFX.find(([k]) => k === id);
+  if (!fx || !allowMySfx()) return;
+  sound.sfx(id, S.alertVolume); // you hear what you sent
+  floatEmoji(fx[1], 5, { spread: true });
+  if (!room.send({ t: 'sfx', id })) toast('Nobody else is in the room yet, so only you heard that', { timeout: 2600 });
+  poke();
+}
 
 function updateSyncBadge() {
   const b = $('#sync-badge');
@@ -2525,7 +2613,7 @@ if (syncAvailable() && logAccount()) {
 $$('#dock [data-panel]').forEach((b) => b.addEventListener('click', () => openPanel(b.dataset.panel)));
 document.addEventListener('pointerdown', (e) => {
   if (!openId) return;
-  if (e.target.closest('.panel, #side-nav, #toasts, #ring-card, #friend-chip, #call-bar, #focus-task, .mode-switch')) return;
+  if (e.target.closest('.panel, #side-nav, #toasts, #ring-card, #friend-chip, #call-bar, #focus-task, .mode-switch, #water-pop')) return;
   openPanel(null);
 });
 

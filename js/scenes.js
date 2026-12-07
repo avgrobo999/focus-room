@@ -1,7 +1,7 @@
 /**
  * Backgrounds: hand-built animated canvas scenes + live nature videos + user uploads.
  */
-import { seeded, rand } from './util.js?v=20261121e';
+import { seeded, rand } from './util.js?v=20261206a';
 
 const TAU = Math.PI * 2;
 
@@ -1272,15 +1272,33 @@ const LIVE = [
     [22729, 'Misty forest', 3.25, 10.042],
   ]],
 ];
-export const VIDEO_GROUPS = LIVE.map(([g]) => g);
-export const VIDEO_SCENES = LIVE.flatMap(([group, list]) => list.map(([vid, name, from, to, extra = {}]) => ({
+/* HD photos (2560 px) that ship with the app, from Wikimedia Commons.
+   Shixart1985's are CC BY 2.0, so they're credited under their group in Themes, in the README
+   and on the privacy page; Kate Williams's is CC0. */
+const PHOTO_GROUPS = [
+  ['Coffee by the window', 'Photos by Shixart1985 (CC BY 2.0) and Kate Williams (CC0), via Wikimedia Commons', [
+    ['rain-bed', 'Rainy morning, warm mug', { tone: 'light' }],
+    ['blue-mug', 'Blue mug by the window'],
+    ['couch', 'Coffee on the couch', { tone: 'light' }],
+    ['kitchen', 'Kitchen window', { tone: 'light' }],
+    ['golden-hour', 'Golden hour', { fx: 'motes' }],
+  ]],
+];
+const PHOTO_SCENES = PHOTO_GROUPS.flatMap(([group, , list]) => list.map(([file, name, extra = {}]) => ({
+  id: `p-${file}`, name, group, kind: 'photo', url: `photos/${file}.jpg`, thumb: `photos/${file}-thumb.jpg`, ...extra,
+})));
+/** a line of credit to show under a group of themes, if its pictures need one */
+export const GROUP_CREDITS = Object.fromEntries(PHOTO_GROUPS.map(([g, credit]) => [g, credit]));
+
+export const VIDEO_GROUPS = [...PHOTO_GROUPS.map(([g]) => g), ...LIVE.map(([g]) => g)];
+export const VIDEO_SCENES = [...PHOTO_SCENES, ...LIVE.flatMap(([group, list]) => list.map(([vid, name, from, to, extra = {}]) => ({
   id: `v${vid}`, name, group, kind: extra.still ? 'photo' : 'video',
   video: `${MIX}/${vid}/${vid}-720.mp4`, loop: [from, to],
   poster: `${MIX}/${vid}/${vid}-thumb-720-0.jpg`,
   url: extra.still ? `${MIX}/${vid}/${vid}-thumb-720-0.jpg` : undefined,
   thumb: `${MIX}/${vid}/${vid}-thumb-360-0.jpg`,
   ...extra,
-})));
+})))];
 
 // the old photo themes and retired clips, mapped to the closest live one so saved choices still work
 export const LEGACY_SCENES = {

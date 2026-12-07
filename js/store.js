@@ -1,4 +1,4 @@
-import { dayKey, uid } from './util.js?v=20261121e';
+import { dayKey, uid } from './util.js?v=20261206a';
 
 const PREFIX = 'focusroom:v1:';
 
@@ -45,12 +45,15 @@ export const DEFAULT_SETTINGS = {
   musicMuted: false,
   musicShuffle: false,
   roomSyncDefault: true,
+  friendSounds: true, // play the soundboard sounds friends send (quack, air horn…)
+  sfxOpen: true, // the soundboard on the room tab is open
   roomThemeSync: false, // in a study room, send my theme changes and take friends' automatically
   musicSide: false, // music player docked as a sidebar
   navOpen: true, // the menu on the left is open (on a phone it starts closed)
   pinOnStart: null, // pop the timer out (always on top) when it starts; null = on when installed as an app
   buddyCheer: true, // the little girl runs in to cheer when a focus session ends
   waterRemind: true, // ...and brings a glass of water every 15–20 minutes
+  glassMl: 250, // how much "a glass" of water adds to the water bar
   buddyStay: false, // she stays on screen between visits
   buddyPos: null, // where she stands: {x, y} as fractions of the window (her feet)
 };
@@ -110,6 +113,11 @@ export function applyWater(rec) {
 }
 /** set how much you've drunk today; returns the new total in ml */
 export function setWaterMl(ml) { return setWater({ ml: Math.max(0, Math.min(20000, Math.round(ml))) }).ml; }
+/** you drank this much (a glass, a bottle, whatever you typed; negative takes it back); returns today's {n, ml} */
+export function addWater(ml) {
+  const w = waterToday();
+  return setWater({ ml: Math.max(0, Math.min(20000, Math.round(w.ml + ml))), n: Math.max(0, w.n + Math.sign(Math.round(ml))) });
+}
 /** one more "I drank water"; returns today's count */
 export function countSip() { return setWater({ n: waterToday().n + 1 }).n; }
 export const fmtLitres = (ml) => String(+(ml / 1000).toFixed(2));
